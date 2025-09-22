@@ -1,0 +1,439 @@
+---
+title: "SC5180_Report_Analysis_MWhite"
+author: "Monique White"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Set up
+
+## Load packages
+
+```{r message=FALSE}
+library(tidyverse)
+library(readxl)
+library(car)
+library(DHARMa)
+library(glmmTMB)
+library(ggpubr)
+library(emmeans)
+library(lmerTest)
+```
+
+## Fish data
+
+```{r message=FALSE, warning=FALSE}
+library(tidyverse)
+library(readxl)
+Fishes_data <- read_excel("Fishes data.xlsx") |> 
+  mutate(
+    LocNo. = factor(LocNo.),
+    Site.no = factor(`Site No.`),
+    Site_Code = factor(`Site code`),
+    Location = factor(Location, 
+                      levels = c("Espanola", "Kicker Rock", "Tijeretas", "Punta Pitt")),
+    Depth = factor(Depth),
+    Upwelling_Level = case_when(
+      Location == "Espanola" ~ "High",
+      Location %in% c("Kicker Rock", "Tijeretas") ~ "Mid",
+      Location == "Punta Pitt" ~ "Low"
+    ),
+    Upwelling_Level = factor(
+      Upwelling_Level,
+      levels = c("Low", "Mid", "High"),
+      ordered = TRUE
+    ),
+    "Herbivore_Sum" = Herbivores,
+    "Predator_Sum" = Predators
+    )
+
+
+Fishes_data <- Fishes_data |> 
+  mutate("log_herb" = log(Herbivores + 1),
+         "log_pred" = log(Predators + 1),
+         "sqrt_herb" = sqrt(Herbivores))
+
+Fishes_data <- Fishes_data |> 
+  mutate(
+    Depth = case_when(
+      Depth == 1 ~ "0-2",
+      Depth == 2 ~ "5-8",
+      Depth == 3 ~ "11-15"
+    ),
+    Depth = factor(Depth, levels = c("0-2", "5-8", "11-15"))
+  )
+```
+
+## Benthic data
+
+```{r}
+Benthic_cover_data <- read_excel("Benthic cover data.xlsx") |> 
+ mutate(LocNo. = factor(LocNo.),
+                      Location = factor(Location, levels = c("Punta Pitt", "Tijeretas", "Kicker Rock", "Espanola")),
+    Depth = case_when(
+      Depth == 1 ~ "0-2",
+      Depth == 2 ~ "5-8",
+      Depth == 3 ~ "11-15"
+    ),
+    Depth = factor(Depth, levels = c("0-2", "5-8", "11-15")),
+        Site.no=factor(`Site No.`),
+        Area = factor(Area),
+         Upwelling_Level = case_when(
+      Location == "Espanola" ~ "High",
+      Location %in% c("Kicker Rock", "Tijeretas") ~ "Mid",
+      Location == "Punta Pitt" ~ "Low"
+    ),
+    Upwelling_Level = factor(
+      Upwelling_Level,
+      levels = c("Low", "Mid", "High"),
+      ordered = TRUE
+    )) 
+
+Benthic_cover_data <- Benthic_cover_data |> 
+  mutate(
+    log_urchins = log(Total_Urchins + 1)
+  )
+
+Benthos <- Benthic_cover_data |> 
+  select(1:7, 34:43, Site.no) |> 
+  pivot_longer(
+    cols = c("Total_Algae", "Sponges/Coral", "Other"),
+    names_to = "Benthos_Cover",
+    values_to = "Proportion"
+  ) |> 
+  select(
+    `LocNo.`, Location, Depth, SiteNames, Site.no, Area, Boat,
+    Benthos_Cover, Proportion, Upwelling_Level
+  )
+
+Benthos2 <- Benthos |> 
+  group_by(Upwelling_Level, Location, Depth, Benthos_Cover) |>
+  summarise(mean_b = mean(Proportion),
+            se_b = sd(Proportion)/sqrt(n()))
+
+
+```
+
+## Urchins
+
+```{r}
+Urchins <- Benthic_cover_data|> 
+  select(1:7, Upwelling_Level, Site.no, Total_Urchins, `Ecal-urchin`, `Lytec-urchin`, Diadema, Tripurchin)
+
+Urchins_transect <- Urchins |> 
+  group_by(Upwelling_Level, Location, Depth, Area) |>
+  summarise(mean_urch = mean(Total_Urchins),
+            se_urch = sd(Total_Urchins)/sqrt(n()))
+
+Transformed_Urchins_transect <- Urchins_transect |> 
+  mutate(
+    "log_urch" = log(mean_urch+1),
+    "sqrt_urch" = sqrt(mean_urch)
+  )
+```
+
+# Preliminary Plot
+
+# Check for normality
+## Fishes
+
+```{r}
+library(ggpubr)
+log_herb_qq <- ggqqplot(Fishes_data$log_herb)
+
+log_pred_qq <- ggqqplot(Fishes_data$log_pred)
+
+ggqqplot(Transformed_Urchins_transect$log_urch)
+sqrt_urch_qq <- ggqqplot(Transformed_Urchins_transect$sqrt_urch) # marginally better
+
+log_herb_qq <- ggqqplot(Fishes_data$log_herb) + 
+  ggtitle("log(Herbivorous fish abundance + 1)") +
+  theme(
+    plot.title.position = "plot",        # title aligns to plot, not panel
+    plot.title = element_text(hjust = 0, size = 10) # left-align
+  )
+
+log_pred_qq <- ggqqplot(Fishes_data$log_pred) + 
+  ggtitle("log(Predatory fish abundance + 1)") +
+  theme(
+    plot.title.position = "plot",
+    plot.title = element_text(hjust = 0, size = 10)
+  )
+
+sqrt_urch_qq <- ggqqplot(Transformed_Urchins_transect$sqrt_urch) + 
+  ggtitle("sqrt(Average urchin abundance)") +
+  theme(
+    plot.title.position = "plot",
+    plot.title = element_text(hjust = 0, size = 10)
+  )
+
+ggarrange(log_herb_qq, sqrt_urch_qq, ncol = 2)
+
+
+```
+
+
+# Preliminary Plot
+```{r}
+Fish_avg <- Fishes_data |> 
+  group_by(Upwelling_Level, Location, Depth) |>
+  summarise(mean_f = mean(Herbivores),
+            se_f = sd(Herbivores)/sqrt(n()),
+            mean_pred = mean(Predators),
+            se_pred = sd(Predators)/sqrt(n()))
+```
+
+```{r}
+fish_avg <- ggplot(Fish_avg, aes(x = Location, y = mean_f, colour = Depth)) +
+  geom_point(position = position_dodge(width = 0.8))+
+  geom_errorbar(
+    aes(ymin = mean_f - se_f, ymax = mean_f + se_f),
+    width = 0.2,
+    position = position_dodge(width = 0.8))+
+  labs(
+    y = expression(atop("Herbivorous fish abundance",
+                        "(timed swim"^-1 * ")")),
+    x = "",
+    colour = "Depth (m)"
+  ) +
+  scale_colour_manual(
+    values = c("0-2" = "#8FF1FA", "5-8" ="#1e81b0", "11-15"= "#056770"),
+    name = "Depth (m)"
+  ) +
+  theme_classic()
+fish_avg
+
+pred_avg <- ggplot(Fish_avg, aes(x = Location, y = mean_pred, colour = Depth)) +
+  geom_point(position = position_dodge(width = 0.8))+
+  geom_errorbar(
+    aes(ymin = mean_pred - se_pred, ymax = mean_pred + se_pred),
+    width = 0.2,
+    position = position_dodge(width = 0.8))+
+  labs(
+    y = expression(atop("Mean abundance of predatory",
+                        "fish (timed swim"^-1 * ")")),
+    x = "Location",
+    colour = "Depth (m)"
+  ) +
+  scale_colour_manual(
+    values = c("0-2" = "#8FF1FA", "5-8" ="#1e81b0", "11-15"= "#056770"),
+    name = "Depth (m)"
+  ) +
+  theme_classic()
+
+ggarrange(fish_avg, pred_avg, ncol=1, common.legend = TRUE, legend = "right")
+```
+
+```{r}
+Urchin_avg <- Urchins_transect |> 
+  group_by(Location, Depth, Upwelling_Level) |> 
+  summarise(
+    mean_urch_depth = mean(mean_urch),
+    se_urch_depth = sd(mean_urch)/sqrt(n())
+  )
+  
+urchin_avg <- ggplot(Urchin_avg, aes(x = Location, y = mean_urch_depth, colour = Depth)) +
+  geom_point(position = position_dodge(width = 0.8)) +
+  geom_errorbar(aes(ymin = mean_urch_depth - se_urch_depth, ymax = mean_urch_depth + se_urch_depth),
+    width = 0.2,
+    position = position_dodge(width = 0.8))+
+  labs(
+     y =  expression(atop("Urchin abundance",
+     "(m"^-2*")")),
+    x = "Location",
+    colour = "Depth (m)"
+  ) +
+  scale_colour_manual(
+    values = c("0-2" = "#8FF1FA", "5-8" ="#1e81b0", "11-15"= "#056770"),
+    name = "Depth (m)"
+  ) +
+  theme_classic()
+urchin_avg
+
+ggarrange(fish_avg, urchin_avg, ncol=1, common.legend = TRUE, legend = "right")
+```
+
+# Models
+
+## herbivorous fish
+
+```{r}
+Herbivores.model = lm(log_herb ~ Location*Depth, data = Fishes_data)
+Anova(Herbivores.model)
+summary(Herbivores.model)
+```
+```{r}
+emm_herb <- emmeans(Herbivores.model, ~ Location)
+
+pairs(emm_herb, adjust = "tukey", type = "response")
+```
+## predatory fish
+```{r}
+Pred.model = lm(log_pred ~ Location*Depth, data = Fishes_data)
+Anova(Pred.model)
+summary(Pred.model)
+```
+
+```{r}
+emm_pred <- emmeans(Pred.model, ~ Location | Depth)
+
+emm_pred_depth <- emmeans(Pred.model, ~ Depth | Location)
+pairs(emm_pred_depth, adjust = "tukey", type = "response")
+
+pairs(emm_pred, adjust = "tukey", type = "response")
+```
+
+## Urchins
+
+```{r}
+Urchins.model <-  lm(sqrt_urch ~ Location*Depth, 
+                     data =Transformed_Urchins_transect )
+Anova(Urchins.model)
+summary(Urchins.model)
+```
+```{r}
+emm_urchin <- emmeans(Urchins.model, ~ Location | Depth)
+
+emm_urch_depth <- emmeans(Urchins.model, ~ Depth | Location)
+pairs(emm_urch_depth, adjust = "tukey", type = "response")
+```
+
+```{r}
+pairs(emm_urchin, adjust = "tukey", type = "response")
+
+
+library(emmeans)
+library(writexl)
+
+# Run the pairwise comparisons
+pairs_out <- pairs(emm_urchin, adjust = "tukey", type = "response")
+
+# Convert to a data frame
+pairs_df <- as.data.frame(pairs_out)
+
+# Write to Excel
+write_xlsx(pairs_df, "Urchin_pairs.xlsx")
+
+```
+
+
+# Summary Stats
+
+```{r}
+# Total herbivorous fish
+Fishes_data |> 
+  summarise(total_herb = sum(Herbivore_Sum),
+            total_scarids = sum(Scarids),
+            total_Pri = sum(Prionurus))
+
+# Total Herbivores by Depth
+Fishes_data |> 
+  group_by(Depth) |> 
+  summarise(
+    mean = mean(Herbivore_Sum),
+    total = sum(Herbivore_Sum),
+    range = max(Herbivore_Sum)-min(Herbivore_Sum),
+    mean_pred = mean(Predator_Sum),
+    total_pred = sum(Predator_Sum),
+    range_pred = max(Predator_Sum)-min(Predator_Sum)
+    )
+
+Fishes_data |> 
+  group_by(Location) |> 
+  summarise(
+    mean = mean(Herbivore_Sum),
+    range = max(Herbivore_Sum)-min(Herbivore_Sum),
+    total = sum(Herbivore_Sum),
+    se = sd(Herbivore_Sum)/sqrt(n()),
+    mean_pred = mean(Predator_Sum),
+    range_pred = max(Predator_Sum)-min(Predator_Sum),
+    total_pred = sum(Predator_Sum))
+
+
+
+Fishes_data |> 
+  group_by(Depth, Location) |> 
+  summarise(
+    mean = mean(Herbivore_Sum),
+    median = median(Herbivore_Sum),
+    total = sum(Herbivore_Sum),
+    min = min(Herbivore_Sum),
+    max = max(Herbivore_Sum),
+    range = max(Herbivore_Sum)-min(Herbivore_Sum),
+    mean_pred = mean(Predator_Sum),
+    median_pred = median(Predator_Sum),
+    total_pred = sum(Predator_Sum),
+    range_pred = max(Predator_Sum)-min(Predator_Sum),)
+
+
+# Total Urchins
+Benthic_cover_data|> 
+  select(Total_Urchins) |> 
+  summarise(
+    total_urch = sum(Total_Urchins)
+    )
+
+Benthic_cover_data|> 
+  group_by(Location) |> 
+  summarise(
+    total_urch = sum(Total_Urchins),
+    min = min(Total_Urchins),
+    max = max(Total_Urchins),
+    range = max(Total_Urchins)-min(Total_Urchins)
+    )
+
+Benthic_cover_data|> 
+  group_by(Depth) |> 
+  summarise(
+    total_urch = sum(Total_Urchins),
+    prop_urch = sum(Total_Urchins)/4231,
+    mean = mean(Total_Urchins),
+    min = min(Total_Urchins),
+    max = max(Total_Urchins),
+    range = max(Total_Urchins)-min(Total_Urchins)
+    )
+
+Benthic_cover_data|> 
+  group_by(Location, Depth) |> 
+  summarise(
+    median = median(Total_Urchins),
+    mean = mean(Total_Urchins),
+    total_urch = sum(Total_Urchins),
+    min = min(Total_Urchins),
+    max = max(Total_Urchins),
+    range = max(Total_Urchins)-min(Total_Urchins)
+    )
+
+# Range of average urchins
+Urchins_transect |> 
+  group_by(Location, Depth) |> 
+  summarise(
+    min = min(mean_urch),
+    max = max(mean_urch),
+    range = max(mean_urch)-min(mean_urch)
+  )
+
+# according to depth
+Urchins_transect |> 
+  group_by(Depth) |> 
+  summarise(
+    min = min(mean_urch),
+    max = max(mean_urch),
+    range = max(mean_urch)-min(mean_urch)
+  )
+
+Urchins_transect |> 
+  group_by(Location) |> 
+  summarise(
+    mean = mean(mean_urch),
+    se= sd(mean_urch)/sqrt(n()),
+    min = min(mean_urch),
+    max = max(mean_urch),
+    range = max(mean_urch)-min(mean_urch)
+  )
+  
+```
